@@ -1,0 +1,276 @@
+"""Monatlicher Aktualitätscheck der LIMET-Normenbibliothek.
+
+Liest den Verzeichnisbaum von /LIMET-Normen/ ueber den ts_991e-Connector,
+parst Normnummern und Ausgabedaten aus den Dateinamen, recherchiert den
+aktuellen Stand bei austrian-standards.at und meldet Abweichungen als
+Teams-Nachricht (Gruppenchat "Admin") und als Bericht auf dem NAS.
+"""
+
+import json
+import os
+import re
+
+import httpx
+import pydantic
+import mistralai.workflows as workflows
+from mistralai.workflows import Depends
+from mistralai.workflows.plugins.mistralai import (
+    ChatCompletionRequest,
+    SystemMessage,
+    UserMessage,
+    mistralai_chat_complete,
+)
+from mistralai.workflows.plugins.mistralai.connectors import (
+    ToolCallClient,
+    connector,
+    uses_connectors,
+)
+
+nas_connector = connector("ts_991e", run_as="deployment")
+
+NAS_ROOT = "/LIMET-Normen"
+REPORT_DIR = "/LIMET-Normen/Normen-Updates"
+MODEL = "mistral-large-latest"
+SEARCH_URL = "https://html.duckduckgo.com/html/"
+GRAPH_TOKEN_URL = "https://login.microsoftonline.com/{tenant}/oauth2/v2.0/token"
+GRAPH_CHAT_MESSAGE_URL = "https://graph.microsoft.com/v1.0/chats/{chat_id}/messages"
+
+
+class NormenCheckInput(pydantic.BaseModel):
+    dry_run: bool = False
+
+
+class NormEntry(pydantic.BaseModel):
+    norm_id: str
+    stored_date: str
+    path: str
+
+
+class EditionVerdict(pydantic.BaseModel):
+    norm_id: str
+    current_edition: str
+    status: str
+    note: str = ""
+
+
+class NormenCheckOutput(pydantic.BaseModel):
+    checked: int
+    updates_found: int
+    report: str
+    report_path: str
+    teams_posted: bool
+
+
+_DATE_RE = re.compile(r"(19|20)\d{2}[-_. ](0[1-9]|1[0-2])[-_. ](0[1-9]|[12]\d|3[01])")
+
+
+def parse_norm_entries(files: list[dict]) -> list[NormEntry]:
+    entries = []
+    seen = set()
+    for f in files:
+        name = f["name"]
+        if not name.lower().endswith(".pdf"):
+            continue
+        if "alte Versionen" in f["path"] or "Thumbs.db" in name:
+            continue
+        m = _DATE_RE.search(name)
+        if not m:
+            continue
+        stored = m.group(0).replace(" ", "-").replace("_", "-").replace(".", "-")
+        norm_id = re.sub(r"[_\s]+", " ", name[: m.start()]).strip(" -_")
+        norm_id = re.sub(r"\.pdf$", "", norm_id, flags=re.IGNORECASE).strip()
+        key = (norm_id, stored)
+        if key in seen:
+            continue
+        seen.add(key)
+        entries.append(NormEntry(norm_id=norm_id, stored_date=stored, path=f["path"]))
+    return entries
+
+
+def _flatten_tree(node: dict, prefix: str, out: list[dict]) -> None:
+    for child in node.get("children", []):
+        path = f"{prefix}/{child['name']}"
+        if child.get("type") == "directory":
+            _flatten_tree(child, path, out)
+        else:
+            out.append({"name": child["name"], "path": path})
+
+
+@workflows.activity(name="list-normen-tree")
+async def list_normen_tree(
+    nas: ToolCallClient = Depends(nas_connector),
+) -> list[dict]:
+    result = await nas.call_tool(
+        tool_name="directory_tree",
+        arguments={"path": NAS_ROOT},
+    )
+    text = result["content"][0]["text"]
+    tree = json.loads(text)
+    files: list[dict] = []
+    _flatten_tree(tree, NAS_ROOT, files)
+    return files
+
+
+@workflows.activity(name="research-current-editions")
+async def research_current_editions(entries: list[NormEntry]) -> list[EditionVerdict]:
+    unique_ids = sorted({e.norm_id for e in entries})
+    stored_by_id = {}
+    for e in entries:
+        stored_by_id.setdefault(e.norm_id, e.stored_date)
+
+    snippets: dict[str, str] = {}
+    async with httpx.AsyncClient(timeout=30.0, follow_redirects=True) as http:
+        for norm_id in unique_ids:
+            try:
+                resp = await http.get(
+                    SEARCH_URL,
+                    params={"q": f'site:austrian-standards.at "{norm_id}" Ausgabe'},
+                    headers={"User-Agent": "Mozilla/5.0"},
+                )
+                titles = re.findall(r'result__a[^>]*>(.*?)</a>', resp.text)
+                titles = [re.sub(r"<[^>]+>", "", t).strip() for t in titles][:6]
+                snippets[norm_id] = "\n".join(titles)
+            except Exception:
+                snippets[norm_id] = ""
+
+    verdicts: list[EditionVerdict] = []
+    batch_size = 8
+    for i in range(0, len(unique_ids), batch_size):
+        batch = unique_ids[i : i + batch_size]
+        listing = "\n".join(
+            f"- {nid} (abgelegt: {stored_by_id.get(nid, '?')})\n  Suchergebnisse: {snippets.get(nid, 'keine')}"
+            for nid in batch
+        )
+        request = ChatCompletionRequest(
+            model=MODEL,
+            messages=[
+                SystemMessage(
+                    content=(
+                        "Du pruefst fuer jede Norm, welche Ausgabe aktuell bei Austrian Standards "
+                        "(austrian-standards.at) verfuegbar ist. Antworte AUSSCHLIESSLICH als JSON-Array "
+                        "mit Objekten: {\"norm_id\": str, \"current_edition\": str (Format JJJJ-MM-TT), "
+                        "\"status\": einer von [\"aktuell\", \"neuere Version\", \"zurueckgezogen\", "
+                        "\"entwurf\", \"nicht gefunden\"], \"note\": str}. "
+                        "\"neuere Version\" nur wenn current_edition neuer als die abgelegte Ausgabe ist."
+                    )
+                ),
+                UserMessage(content=listing),
+            ],
+        )
+        result = await mistralai_chat_complete(request)
+        raw = result.choices[0].message.content or "[]"
+        raw = raw.strip().strip("`")
+        if raw.startswith("json"):
+            raw = raw[4:].strip()
+        start = raw.find("[")
+        end = raw.rfind("]")
+        data = json.loads(raw[start : end + 1]) if start != -1 and end != -1 else []
+        for item in data:
+            verdicts.append(EditionVerdict(**item))
+    return verdicts
+
+
+@workflows.activity(name="build-report")
+async def build_report(
+    verdicts: list[EditionVerdict],
+    entries: list[NormEntry],
+    check_date: str,
+) -> str:
+    updates = [v for v in verdicts if v.status in ("neuere Version", "zurueckgezogen", "entwurf", "nicht gefunden")]
+    listing = "\n".join(
+        f"- {v.norm_id}: abgelegt {next((e.stored_date for e in entries if e.norm_id == v.norm_id), '?')} -> "
+        f"aktuell {v.current_edition} [{v.status}] {v.note}"
+        for v in verdicts
+    )
+    request = ChatCompletionRequest(
+        model=MODEL,
+        messages=[
+            SystemMessage(
+                content=(
+                    "Erstelle einen knappen deutschen Markdown-Bericht fuer das Administration-Team: "
+                    "Ueberschrift mit Datum, Tabelle nur fuer Normen mit Abweichung "
+                    "(abgelegter Stand -> neue Version/Status), danach kurze Hinweisliste. "
+                    "Keine PDFs herunterladen, nur melden."
+                )
+            ),
+            UserMessage(content=f"Pruefdatum: {check_date}\nGesamt geprueft: {len(verdicts)}\nAbweichungen: {len(updates)}\n\n{listing}"),
+        ],
+    )
+    result = await mistralai_chat_complete(request)
+    return result.choices[0].message.content or ""
+
+
+@workflows.activity(name="write-report-to-nas")
+async def write_report_to_nas(
+    report: str,
+    filename: str,
+    dry_run: bool,
+    nas: ToolCallClient = Depends(nas_connector),
+) -> str:
+    if dry_run:
+        return f"(dry-run) {REPORT_DIR}/{filename}"
+    await nas.call_tool(tool_name="create_directory", arguments={"path": REPORT_DIR})
+    path = f"{REPORT_DIR}/{filename}"
+    await nas.call_tool(tool_name="write_file", arguments={"path": path, "content": report})
+    return path
+
+
+@workflows.activity(name="post-to-teams-chat")
+async def post_to_teams_chat(report: str, subject: str, dry_run: bool) -> bool:
+    tenant = os.environ.get("MS_TENANT_ID", "")
+    client_id = os.environ.get("MS_CLIENT_ID", "")
+    client_secret = os.environ.get("MS_CLIENT_SECRET", "")
+    chat_id = os.environ.get("TEAMS_ADMIN_CHAT_ID", "")
+    if dry_run or not all([tenant, client_id, client_secret, chat_id]):
+        return False
+    async with httpx.AsyncClient(timeout=30.0) as http:
+        token_resp = await http.post(
+            GRAPH_TOKEN_URL.format(tenant=tenant),
+            data={
+                "client_id": client_id,
+                "client_secret": client_secret,
+                "scope": "https://graph.microsoft.com/.default",
+                "grant_type": "client_credentials",
+            },
+        )
+        token_resp.raise_for_status()
+        token = token_resp.json()["access_token"]
+        msg_resp = await http.post(
+            GRAPH_CHAT_MESSAGE_URL.format(chat_id=chat_id),
+            headers={"Authorization": f"Bearer {token}"},
+            json={
+                "body": {
+                    "contentType": "html",
+                    "content": f"<h3>{subject}</h3><pre>{report}</pre>",
+                }
+            },
+        )
+        msg_resp.raise_for_status()
+    return True
+
+
+@workflows.workflow.define(name="normen-update-check")
+@uses_connectors(nas_connector)
+class NormenUpdateCheckWorkflow:
+    @workflows.workflow.entrypoint
+    async def run(self, inp: NormenCheckInput) -> NormenCheckOutput:
+        files = await list_normen_tree()
+        entries = parse_norm_entries(files)
+        verdicts = await research_current_editions(entries)
+        check_date = workflows.workflow.now().strftime("%d.%m.%Y")
+        report = await build_report(verdicts, entries, check_date)
+        filename = f"Normen-Update-{workflows.workflow.now().strftime('%Y-%m')}.md"
+        report_path = await write_report_to_nas(report, filename, inp.dry_run)
+        updates = sum(1 for v in verdicts if v.status != "aktuell")
+        posted = await post_to_teams_chat(
+            report,
+            f"Normen-Update-Check {check_date} - {updates} Abweichungen",
+            inp.dry_run,
+        )
+        return NormenCheckOutput(
+            checked=len(verdicts),
+            updates_found=updates,
+            report=report,
+            report_path=report_path,
+            teams_posted=posted,
+        )
