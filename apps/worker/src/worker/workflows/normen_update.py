@@ -10,7 +10,6 @@ import json
 import os
 import re
 
-import httpx
 import pydantic
 import mistralai.workflows as workflows
 from mistralai.workflows import Depends
@@ -113,6 +112,8 @@ async def list_normen_tree(
 
 @workflows.activity(name="research-current-editions")
 async def research_current_editions(entries: list[NormEntry]) -> list[EditionVerdict]:
+    import httpx
+
     unique_ids = sorted({e.norm_id for e in entries})
     stored_by_id = {}
     for e in entries:
@@ -217,6 +218,8 @@ async def write_report_to_nas(
 
 @workflows.activity(name="post-to-teams-chat")
 async def post_to_teams_chat(report: str, subject: str, dry_run: bool) -> bool:
+    import httpx
+
     tenant = os.environ.get("MS_TENANT_ID", "")
     client_id = os.environ.get("MS_CLIENT_ID", "")
     client_secret = os.environ.get("MS_CLIENT_SECRET", "")
