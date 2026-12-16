@@ -86,8 +86,9 @@ def parse_norm_entries(files: list[dict]) -> list[NormEntry]:
     return entries
 
 
-def _flatten_tree(node: dict, prefix: str, out: list[dict]) -> None:
-    for child in node.get("children", []):
+def _flatten_tree(node, prefix: str, out: list[dict]) -> None:
+    children = node.get("children", []) if isinstance(node, dict) else node
+    for child in children:
         path = f"{prefix}/{child['name']}"
         if child.get("type") == "directory":
             _flatten_tree(child, path, out)
@@ -105,6 +106,8 @@ async def list_normen_tree(
     )
     text = result["content"][0]["text"]
     tree = json.loads(text)
+    if isinstance(tree, dict):
+        tree = tree.get("children", [tree])
     files: list[dict] = []
     _flatten_tree(tree, NAS_ROOT, files)
     return files
