@@ -176,7 +176,7 @@ async def research_current_editions(entries: list[NormEntry]) -> list[EditionVer
             return norm_id, ""
 
     snippets: dict[str, str] = {}
-    sem = asyncio.Semaphore(8)
+    sem = asyncio.Semaphore(16)
     async with httpx.AsyncClient(timeout=12.0, follow_redirects=True) as http:
         async def guarded(nid: str) -> tuple[str, str]:
             async with sem:
@@ -185,7 +185,7 @@ async def research_current_editions(entries: list[NormEntry]) -> list[EditionVer
             snippets[nid] = snip
 
     verdicts: list[EditionVerdict] = []
-    batch_size = 8
+    batch_size = 16
     for i in range(0, len(unique_ids), batch_size):
         batch = unique_ids[i : i + batch_size]
         listing = "\n".join(
