@@ -151,7 +151,11 @@ async def research_current_editions(entries: list[NormEntry]) -> list[EditionVer
 
     import asyncio
 
-    edition_re = re.compile(r"(\d{4})[- ](\d{2})[- ](\d{2})")
+    # Editionen erscheinen auf der Shop-Suche als "<Normkürzel>:JJJJ MM TT"
+    edition_re = re.compile(r'"([^"\}]{1,50}):(\d{4}) (\d{2}) (\d{2})"')
+
+    def _normkey(text: str) -> str:
+        return re.sub(r"[^A-Z0-9]", "", text.upper()).replace("NORM", "")
 
     async def fetch(http: "httpx.AsyncClient", norm_id: str) -> tuple[str, str]:
         try:
@@ -160,7 +164,12 @@ async def research_current_editions(entries: list[NormEntry]) -> list[EditionVer
                 params={"searchTerm": norm_id},
                 headers={"User-Agent": "Mozilla/5.0"},
             )
-            dates = [f"{a}-{b}-{c}" for a, b, c in edition_re.findall(resp.text)]
+            key = _normkey(norm_id)
+            dates = [
+                f"{y}-{m}-{d}"
+                for prefix, y, m, d in edition_re.findall(resp.text)
+                if key and (_normkey(prefix) in key or key in _normkey(prefix))
+            ]
             newest = max(dates) if dates else ""
             return norm_id, newest
         except Exception:
