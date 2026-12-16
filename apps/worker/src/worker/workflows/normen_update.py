@@ -284,30 +284,34 @@ async def post_to_teams_chat(report: str, subject: str, dry_run: bool) -> bool:
     chat_id = os.environ.get("teams_admin_chat_id", "")
     if dry_run or not all([tenant, client_id, client_secret, chat_id]):
         return False
-    async with httpx.AsyncClient(timeout=30.0) as http:
-        token_resp = await http.post(
-            GRAPH_TOKEN_URL.format(tenant=tenant),
-            data={
-                "client_id": client_id,
-                "client_secret": client_secret,
-                "scope": "https://graph.microsoft.com/.default",
-                "grant_type": "client_credentials",
-            },
-        )
-        token_resp.raise_for_status()
-        token = token_resp.json()["access_token"]
-        msg_resp = await http.post(
-            GRAPH_CHAT_MESSAGE_URL.format(chat_id=chat_id),
-            headers={"Authorization": f"Bearer {token}"},
-            json={
-                "body": {
-                    "contentType": "html",
-                    "content": f"<h3>{subject}</h3><pre>{report}</pre>",
-                }
-            },
-        )
-        msg_resp.raise_for_status()
-    return True
+    try:
+        async with httpx.AsyncClient(timeout=30.0) as http:
+            token_resp = await http.post(
+                GRAPH_TOKEN_URL.format(tenant=tenant),
+                data={
+                    "client_id": client_id,
+                    "client_secret": client_secret,
+                    "scope": "https://graph.microsoft.com/.default",
+                    "grant_type": "client_credentials",
+                },
+            )
+            token_resp.raise_for_status()
+            token = token_resp.json()["access_token"]
+            msg_resp = await http.post(
+                GRAPH_CHAT_MESSAGE_URL.format(chat_id=chat_id),
+                headers={"Authorization": f"Bearer {token}"},
+                json={
+                    "body": {
+                        "contentType": "html",
+                        "content": f"<h3>{subject}</h3><pre>{report}</pre>",
+                    }
+                },
+            )
+            msg_resp.raise_for_status()
+        return True
+    except Exception:
+        # Teams post must never fail the scheduled run (pause_on_failure)
+        return False
 
 
 @workflows.workflow.define(name="normen-update-check")
