@@ -210,28 +210,34 @@ async def build_report(
     entries: list[NormEntry],
     check_date: str,
 ) -> str:
-    updates = [v for v in verdicts if v.status in ("neuere Version", "zurueckgezogen", "entwurf", "nicht gefunden")]
-    listing = "\n".join(
-        f"- {v.norm_id}: abgelegt {next((e.stored_date for e in entries if e.norm_id == v.norm_id), '?')} -> "
-        f"aktuell {v.current_edition} [{v.status}] {v.note}"
-        for v in verdicts
-    )
-    request = ChatCompletionRequest(
-        model=MODEL,
-        messages=[
-            SystemMessage(
-                content=(
-                    "Erstelle einen knappen deutschen Markdown-Bericht fuer das Administration-Team: "
-                    "Ueberschrift mit Datum, Tabelle nur fuer Normen mit Abweichung "
-                    "(abgelegter Stand -> neue Version/Status), danach kurze Hinweisliste. "
-                    "Keine PDFs herunterladen, nur melden."
-                )
-            ),
-            UserMessage(content=f"Pruefdatum: {check_date}\nGesamt geprueft: {len(verdicts)}\nAbweichungen: {len(updates)}\n\n{listing}"),
-        ],
-    )
-    result = await mistralai_chat_complete(request)
-    return _content_text(result.choices[0].message.content)
+    updates = [v for v in verdicts if v.status != "aktuell"]
+    newer = [v for v in updates if v.status == "neuere Version"]
+    missing = [v for v in updates if v.status == "nicht gefunden"]
+    lines = [
+        f"# Normenprüfung – Bericht vom {check_date}",
+        "",
+        f"**Gesamt geprüft:** {len(verdicts)}",
+        f"**Abweichungen:** {len(updates)} ({len(newer)} neuere Versionen, {len(missing)} nicht gefunden)",
+        "",
+        "## Tabelle: Normen mit Abweichung",
+        "",
+        "| Norm | Abgelegter Stand | Neuer Status | Abweichung |",
+        "|:---|:---|:---|:---|",
+    ]
+    for v in updates:
+        stored = next((e.stored_date for e in entries if e.norm_id == v.norm_id), "?")
+        lines.append(f"| {v.norm_id} | {stored} | {v.current_edition or '–'} | {v.status} |")
+    lines += [
+        "",
+        "## Hinweise",
+        "",
+        "- **Keine PDFs heruntergeladen:** Es wurden ausschließlich Status und Versionsstände gemeldet; keine Dokumente wurden bezogen.",
+    ]
+    if newer:
+        lines.append(f"- **Aktualisierung empfohlen:** {len(newer)} Normen liegen in einer neueren Ausgabe vor – abgelegter Bestand sollte angepasst werden.")
+    if missing:
+        lines.append(f"- **Fehlende Treffer:** {len(missing)} Normen konnten auf *austrian-standards.at* nicht gefunden werden. Bitte Normbezeichnungen oder Bezugsquellen prüfen.")
+    return "\n".join(lines)
 
 
 @workflows.activity(name="write-report-to-nas", start_to_close_timeout=timedelta(minutes=10))
