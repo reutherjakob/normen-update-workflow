@@ -9,6 +9,7 @@ Teams-Nachricht (Gruppenchat "Admin") und als Bericht auf dem NAS.
 import json
 import os
 import re
+from datetime import timedelta
 
 import pydantic
 import mistralai.workflows as workflows
@@ -96,7 +97,7 @@ def _flatten_tree(node, prefix: str, out: list[dict]) -> None:
             out.append({"name": child["name"], "path": path})
 
 
-@workflows.activity(name="list-normen-tree")
+@workflows.activity(name="list-normen-tree", start_to_close_timeout=timedelta(minutes=10))
 async def list_normen_tree(
     nas: ToolCallClient = Depends(nas_connector),
 ) -> list[dict]:
@@ -113,7 +114,7 @@ async def list_normen_tree(
     return files
 
 
-@workflows.activity(name="research-current-editions")
+@workflows.activity(name="research-current-editions", start_to_close_timeout=timedelta(minutes=45))
 async def research_current_editions(entries: list[NormEntry]) -> list[EditionVerdict]:
     import httpx
 
@@ -174,7 +175,7 @@ async def research_current_editions(entries: list[NormEntry]) -> list[EditionVer
     return verdicts
 
 
-@workflows.activity(name="build-report")
+@workflows.activity(name="build-report", start_to_close_timeout=timedelta(minutes=10))
 async def build_report(
     verdicts: list[EditionVerdict],
     entries: list[NormEntry],
@@ -204,7 +205,7 @@ async def build_report(
     return result.choices[0].message.content or ""
 
 
-@workflows.activity(name="write-report-to-nas")
+@workflows.activity(name="write-report-to-nas", start_to_close_timeout=timedelta(minutes=10))
 async def write_report_to_nas(
     report: str,
     filename: str,
@@ -219,7 +220,7 @@ async def write_report_to_nas(
     return path
 
 
-@workflows.activity(name="post-to-teams-chat")
+@workflows.activity(name="post-to-teams-chat", start_to_close_timeout=timedelta(minutes=10))
 async def post_to_teams_chat(report: str, subject: str, dry_run: bool) -> bool:
     import httpx
 
