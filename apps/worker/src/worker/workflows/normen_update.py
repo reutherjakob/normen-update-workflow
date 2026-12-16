@@ -266,14 +266,11 @@ async def write_report_to_nas(
     path = f"{REPORT_DIR}/{filename}"
     try:
         await nas.call_tool(tool_name="create_directory", arguments={"path": REPORT_DIR})
-    except Exception:
-        pass
-    try:
         await nas.call_tool(tool_name="write_file", arguments={"path": path, "content": report})
     except Exception:
-        # Server may not create parent dirs; write into the existing root instead
-        path = f"{NAS_ROOT}/{filename}"
-        await nas.call_tool(tool_name="write_file", arguments={"path": path, "content": report})
+        # NAS share is mounted read-only via the connector: report is delivered
+        # via the Teams post and the execution result instead.
+        return "NAS read-only - Bericht nur via Teams/Execution-Result"
     return path
 
 
