@@ -25,7 +25,7 @@ from mistralai.workflows.plugins.mistralai.connectors import (
     uses_connectors,
 )
 
-nas_connector = connector("ts_991e", run_as="deployment", credentials_name="qnap1")
+nas_connector = connector("ts_991e", run_as="deployment", credentials_name="qnap1", auto_auth=False)
 
 NAS_ROOT = "/LIMET-Normen"
 REPORT_DIR = "/LIMET-Normen/Normen-Updates"
