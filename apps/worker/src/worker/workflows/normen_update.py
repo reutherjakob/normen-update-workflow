@@ -309,9 +309,9 @@ async def post_to_teams_chat(report: str, subject: str, dry_run: bool) -> bool:
             )
             msg_resp.raise_for_status()
         return True
-    except Exception:
+    except Exception as e:
         # Teams post must never fail the scheduled run (pause_on_failure)
-        return False
+        return f"Fehler: {type(e).__name__}: {e}"
 
 
 @workflows.workflow.define(name="normen-update-check")
