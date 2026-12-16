@@ -273,10 +273,10 @@ async def write_report_to_nas(
 async def post_to_teams_chat(report: str, subject: str, dry_run: bool) -> bool:
     import httpx
 
-    tenant = os.environ.get("MS_TENANT_ID", "")
-    client_id = os.environ.get("MS_CLIENT_ID", "")
-    client_secret = os.environ.get("MS_CLIENT_SECRET", "")
-    chat_id = os.environ.get("TEAMS_ADMIN_CHAT_ID", "")
+    tenant = os.environ.get("ms_tenant_id", "")
+    client_id = os.environ.get("ms_client_id", "")
+    client_secret = os.environ.get("ms_client_secret", "")
+    chat_id = os.environ.get("teams_admin_chat_id", "")
     if dry_run or not all([tenant, client_id, client_secret, chat_id]):
         return False
     async with httpx.AsyncClient(timeout=30.0) as http:
