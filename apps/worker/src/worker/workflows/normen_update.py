@@ -31,7 +31,7 @@ nas_connector = connector("ts_991e", run_as="deployment", credentials_name="qnap
 NAS_ROOT = "/LIMET-Normen"
 REPORT_DIR = "/LIMET-Normen/Normen-Updates"
 MODEL = "mistral-large-latest"
-SEARCH_URL = "https://www.bing.com/search"
+SEARCH_URL = "https://www.austrian-standards.at/de/webshopsuche"
 GRAPH_TOKEN_URL = "https://login.microsoftonline.com/{tenant}/oauth2/v2.0/token"
 GRAPH_CHAT_MESSAGE_URL = "https://graph.microsoft.com/v1.0/chats/{chat_id}/messages"
 
@@ -151,16 +151,18 @@ async def research_current_editions(entries: list[NormEntry]) -> list[EditionVer
 
     import asyncio
 
+    edition_re = re.compile(r"(\d{4})[- ](\d{2})[- ](\d{2})")
+
     async def fetch(http: "httpx.AsyncClient", norm_id: str) -> tuple[str, str]:
         try:
             resp = await http.get(
                 SEARCH_URL,
-                params={"q": f'site:austrian-standards.at "{norm_id}" Ausgabe'},
+                params={"searchTerm": norm_id},
                 headers={"User-Agent": "Mozilla/5.0"},
             )
-            titles = re.findall(r'<h2><a[^>]*>(.*?)</a></h2>', resp.text)
-            titles = [re.sub(r"<[^>]+>", "", t).strip() for t in titles][:8]
-            return norm_id, "\n".join(titles)
+            dates = [f"{a}-{b}-{c}" for a, b, c in edition_re.findall(resp.text)]
+            newest = max(dates) if dates else ""
+            return norm_id, newest
         except Exception:
             return norm_id, ""
 
@@ -178,7 +180,7 @@ async def research_current_editions(entries: list[NormEntry]) -> list[EditionVer
     for i in range(0, len(unique_ids), batch_size):
         batch = unique_ids[i : i + batch_size]
         listing = "\n".join(
-            f"- {nid} (abgelegt: {stored_by_id.get(nid, '?')})\n  Suchergebnisse: {snippets.get(nid, 'keine')}"
+            f"- {nid} | abgelegt: {stored_by_id.get(nid, '?')} | neueste gefundene Ausgabe laut austrian-standards.at: {snippets.get(nid) or 'unbekannt'}"
             for nid in batch
         )
         request = ChatCompletionRequest(
