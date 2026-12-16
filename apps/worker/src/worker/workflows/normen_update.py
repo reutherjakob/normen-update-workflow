@@ -123,20 +123,29 @@ async def research_current_editions(entries: list[NormEntry]) -> list[EditionVer
     for e in entries:
         stored_by_id.setdefault(e.norm_id, e.stored_date)
 
+    import asyncio
+
+    async def fetch(http: "httpx.AsyncClient", norm_id: str) -> tuple[str, str]:
+        try:
+            resp = await http.get(
+                SEARCH_URL,
+                params={"q": f'site:austrian-standards.at "{norm_id}" Ausgabe'},
+                headers={"User-Agent": "Mozilla/5.0"},
+            )
+            titles = re.findall(r'result__a[^>]*>(.*?)</a>', resp.text)
+            titles = [re.sub(r"<[^>]+>", "", t).strip() for t in titles][:6]
+            return norm_id, "\n".join(titles)
+        except Exception:
+            return norm_id, ""
+
     snippets: dict[str, str] = {}
-    async with httpx.AsyncClient(timeout=30.0, follow_redirects=True) as http:
-        for norm_id in unique_ids:
-            try:
-                resp = await http.get(
-                    SEARCH_URL,
-                    params={"q": f'site:austrian-standards.at "{norm_id}" Ausgabe'},
-                    headers={"User-Agent": "Mozilla/5.0"},
-                )
-                titles = re.findall(r'result__a[^>]*>(.*?)</a>', resp.text)
-                titles = [re.sub(r"<[^>]+>", "", t).strip() for t in titles][:6]
-                snippets[norm_id] = "\n".join(titles)
-            except Exception:
-                snippets[norm_id] = ""
+    sem = asyncio.Semaphore(8)
+    async with httpx.AsyncClient(timeout=12.0, follow_redirects=True) as http:
+        async def guarded(nid: str) -> tuple[str, str]:
+            async with sem:
+                return await fetch(http, nid)
+        for nid, snip in await asyncio.gather(*(guarded(n) for n in unique_ids)):
+            snippets[nid] = snip
 
     verdicts: list[EditionVerdict] = []
     batch_size = 8
