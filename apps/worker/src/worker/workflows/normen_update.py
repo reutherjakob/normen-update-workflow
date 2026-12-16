@@ -152,7 +152,7 @@ async def research_current_editions(entries: list[NormEntry]) -> list[EditionVer
     import asyncio
 
     # Editionen erscheinen auf der Shop-Suche als "<Normkürzel>:JJJJ MM TT"
-    edition_re = re.compile(r'"([^"\}]{1,50}):(\d{4}) (\d{2}) (\d{2})"')
+    edition_re = re.compile(r'(?:&quot;|")?([A-Z][A-Z0-9 .\-]{1,48}?):(\d{4}) (\d{2}) (\d{2})(?:&quot;|")?')
 
     def _normkey(text: str) -> str:
         return re.sub(r"[^A-Z0-9]", "", text.upper()).replace("NORM", "")
