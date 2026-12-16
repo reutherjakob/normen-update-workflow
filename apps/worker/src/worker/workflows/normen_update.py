@@ -90,14 +90,18 @@ def parse_norm_entries(files: list[dict]) -> list[NormEntry]:
 
 
 def _content_text(content) -> str:
+    if content is None:
+        return ""
     if isinstance(content, str):
         return content
     parts = []
-    for item in content or []:
+    for item in content if isinstance(content, (list, tuple)) else [content]:
         if isinstance(item, str):
             parts.append(item)
         elif isinstance(item, dict) and item.get("type") == "text":
-            parts.append(item.get("text", ""))
+            parts.append(str(item.get("text", "")))
+        elif hasattr(item, "text"):
+            parts.append(str(item.text))
     return "".join(parts)
 
 def _flatten_tree(node, prefix: str, out: list[dict]) -> None:
