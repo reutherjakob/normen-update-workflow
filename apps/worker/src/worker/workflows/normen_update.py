@@ -54,6 +54,7 @@ class EditionVerdict(pydantic.BaseModel):
 
 
 class NormenCheckOutput(pydantic.BaseModel):
+    files_found: int
     checked: int
     updates_found: int
     report: str
@@ -117,7 +118,16 @@ async def list_normen_tree(
         tool_name="directory_tree",
         arguments={"path": NAS_ROOT},
     )
-    text = result["content"][0]["text"]
+    content = result.get("content") if isinstance(result, dict) else result
+    if isinstance(content, str):
+        text = content
+    elif isinstance(content, list):
+        text = "".join(
+            part.get("text", "") if isinstance(part, dict) else str(part)
+            for part in content
+        )
+    else:
+        text = str(content)
     tree = json.loads(text)
     if isinstance(tree, dict):
         tree = tree.get("children", [tree])
@@ -296,6 +306,7 @@ class NormenUpdateCheckWorkflow:
             inp.dry_run,
         )
         return NormenCheckOutput(
+            files_found=len(files),
             checked=len(verdicts),
             updates_found=updates,
             report=report,
