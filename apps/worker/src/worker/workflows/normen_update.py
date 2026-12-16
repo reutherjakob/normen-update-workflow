@@ -164,14 +164,14 @@ async def research_current_editions(entries: list[NormEntry]) -> list[EditionVer
                 params={"searchTerm": norm_id},
                 headers={"User-Agent": "Mozilla/5.0"},
             )
-            key = _normkey(norm_id)
-            dates = [
-                f"{y}-{m}-{d}"
+            pairs = [
+                f"{prefix}:{y}-{m}-{d}"
                 for prefix, y, m, d in edition_re.findall(resp.text)
-                if key and (_normkey(prefix) in key or key in _normkey(prefix))
             ]
-            newest = max(dates) if dates else ""
-            return norm_id, newest
+            key = _normkey(norm_id)
+            matched = [pr for pr in pairs if key and (_normkey(pr.split(':')[0]) in key or key in _normkey(pr.split(':')[0]))]
+            evidence = matched[:6] if matched else pairs[:8]
+            return norm_id, "\n".join(evidence) if evidence else ""
         except Exception:
             return norm_id, ""
 
@@ -185,16 +185,42 @@ async def research_current_editions(entries: list[NormEntry]) -> list[EditionVer
             snippets[nid] = snip
 
     verdicts: list[EditionVerdict] = []
-    for nid in unique_ids:
-        stored = stored_by_id.get(nid, "")
-        newest = snippets.get(nid, "")
-        if not newest:
-            status, note = "nicht gefunden", "kein Ausgabestand bei austrian-standards.at gefunden"
-        elif stored and newest > stored:
-            status, note = "neuere Version", "neueste verfuegbare Ausgabe ist neuer als der abgelegte Stand"
-        else:
-            status, note = "aktuell", "abgelegter Stand ist der neueste verfuegbare"
-        verdicts.append(EditionVerdict(norm_id=nid, current_edition=newest, status=status, note=note))
+    batch_size = 8
+    for i in range(0, len(unique_ids), batch_size):
+        batch = unique_ids[i : i + batch_size]
+        listing = "\n".join(
+            f"- {nid} | abgelegt: {stored_by_id.get(nid, '?')} | Treffer austrian-standards.at: {snippets.get(nid) or 'keine'}"
+            for nid in batch
+        )
+        request = ChatCompletionRequest(
+            model=MODEL,
+            messages=[
+                SystemMessage(
+                    content=(
+                        "Du pruefst anhand der gelieferten Treffer (Format 'Normkürzel:JJJJ-MM-TT') von "
+                        "austrian-standards.at, welche Ausgabe einer Norm aktuell ist. REGELN: Erfinde NIEMALS "
+                        "ein Datum; ohne passenden Treffer -> status \"nicht gefunden\", current_edition \"\". "
+                        "Antworte AUSSCHLIESSLICH als JSON-Array: [{\"norm_id\": str, \"current_edition\": str, "
+                        "\"status\": [\"aktuell\",\"neuere Version\",\"zurueckgezogen\",\"entwurf\",\"nicht gefunden\"], "
+                        "\"note\": str}]. \"neuere Version\" nur wenn current_edition nachweislich neuer als abgelegt."
+                    )
+                ),
+                UserMessage(content=listing),
+            ],
+        )
+        result = await mistralai_chat_complete(request)
+        raw = _content_text(result.choices[0].message.content) or "[]"
+        raw = raw.strip().strip("`")
+        if raw.startswith("json"):
+            raw = raw[4:].strip()
+        start = raw.find("[")
+        end = raw.rfind("]")
+        data = json.loads(raw[start : end + 1]) if start != -1 and end != -1 else []
+        for item in data:
+            try:
+                verdicts.append(EditionVerdict(**item))
+            except Exception:
+                verdicts.append(EditionVerdict(norm_id=str(item.get("norm_id", "?")), current_edition=str(item.get("current_edition", "")), status="nicht gefunden", note="Parsefehler"))
     return verdicts
 
 
