@@ -263,9 +263,17 @@ async def write_report_to_nas(
 ) -> str:
     if dry_run:
         return f"(dry-run) {REPORT_DIR}/{filename}"
-    await nas.call_tool(tool_name="create_directory", arguments={"path": REPORT_DIR})
     path = f"{REPORT_DIR}/{filename}"
-    await nas.call_tool(tool_name="write_file", arguments={"path": path, "content": report})
+    try:
+        await nas.call_tool(tool_name="create_directory", arguments={"path": REPORT_DIR})
+    except Exception:
+        pass
+    try:
+        await nas.call_tool(tool_name="write_file", arguments={"path": path, "content": report})
+    except Exception:
+        # Server may not create parent dirs; write into the existing root instead
+        path = f"{NAS_ROOT}/{filename}"
+        await nas.call_tool(tool_name="write_file", arguments={"path": path, "content": report})
     return path
 
 
