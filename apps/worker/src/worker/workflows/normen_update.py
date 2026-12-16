@@ -181,7 +181,13 @@ async def research_current_editions(entries: list[NormEntry]) -> list[EditionVer
         async def guarded(nid: str) -> tuple[str, str]:
             async with sem:
                 return await fetch(http, nid)
-        for nid, snip in await asyncio.gather(*(guarded(n) for n in unique_ids)):
+        try:
+            results = await asyncio.wait_for(
+                asyncio.gather(*(guarded(n) for n in unique_ids)), timeout=180.0
+            )
+        except (asyncio.TimeoutError, Exception):
+            results = [(n, "") for n in unique_ids]
+        for nid, snip in results:
             snippets[nid] = snip
 
     verdicts: list[EditionVerdict] = []
