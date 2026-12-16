@@ -31,7 +31,7 @@ nas_connector = connector("ts_991e", run_as="deployment", credentials_name="qnap
 NAS_ROOT = "/LIMET-Normen"
 REPORT_DIR = "/LIMET-Normen/Normen-Updates"
 MODEL = "mistral-large-latest"
-SEARCH_URL = "https://html.duckduckgo.com/html/"
+SEARCH_URL = "https://www.bing.com/search"
 GRAPH_TOKEN_URL = "https://login.microsoftonline.com/{tenant}/oauth2/v2.0/token"
 GRAPH_CHAT_MESSAGE_URL = "https://graph.microsoft.com/v1.0/chats/{chat_id}/messages"
 
@@ -158,8 +158,8 @@ async def research_current_editions(entries: list[NormEntry]) -> list[EditionVer
                 params={"q": f'site:austrian-standards.at "{norm_id}" Ausgabe'},
                 headers={"User-Agent": "Mozilla/5.0"},
             )
-            titles = re.findall(r'result__a[^>]*>(.*?)</a>', resp.text)
-            titles = [re.sub(r"<[^>]+>", "", t).strip() for t in titles][:6]
+            titles = re.findall(r'<h2><a[^>]*>(.*?)</a></h2>', resp.text)
+            titles = [re.sub(r"<[^>]+>", "", t).strip() for t in titles][:8]
             return norm_id, "\n".join(titles)
         except Exception:
             return norm_id, ""
@@ -186,12 +186,14 @@ async def research_current_editions(entries: list[NormEntry]) -> list[EditionVer
             messages=[
                 SystemMessage(
                     content=(
-                        "Du pruefst fuer jede Norm, welche Ausgabe aktuell bei Austrian Standards "
-                        "(austrian-standards.at) verfuegbar ist. Antworte AUSSCHLIESSLICH als JSON-Array "
+                        "Du pruefst fuer jede Norm anhand der gelieferten Suchergebnisse, welche Ausgabe "
+                        "aktuell bei Austrian Standards (austrian-standards.at) verfuegbar ist. "
+                        "REGELN: Erfinde NIEMALS ein Datum. Ohne belastbaren Suchbeleg -> status "
+                        "\"nicht gefunden\" und current_edition \"\". Antworte AUSSCHLIESSLICH als JSON-Array "
                         "mit Objekten: {\"norm_id\": str, \"current_edition\": str (Format JJJJ-MM-TT), "
                         "\"status\": einer von [\"aktuell\", \"neuere Version\", \"zurueckgezogen\", "
                         "\"entwurf\", \"nicht gefunden\"], \"note\": str}. "
-                        "\"neuere Version\" nur wenn current_edition neuer als die abgelegte Ausgabe ist."
+                        "\"neuere Version\" nur wenn current_edition nachweislich neuer als die abgelegte Ausgabe ist."
                     )
                 ),
                 UserMessage(content=listing),
