@@ -87,6 +87,18 @@ def parse_norm_entries(files: list[dict]) -> list[NormEntry]:
     return entries
 
 
+
+def _content_text(content) -> str:
+    if isinstance(content, str):
+        return content
+    parts = []
+    for item in content or []:
+        if isinstance(item, str):
+            parts.append(item)
+        elif isinstance(item, dict) and item.get("type") == "text":
+            parts.append(item.get("text", ""))
+    return "".join(parts)
+
 def _flatten_tree(node, prefix: str, out: list[dict]) -> None:
     children = node.get("children", []) if isinstance(node, dict) else node
     for child in children:
@@ -172,7 +184,7 @@ async def research_current_editions(entries: list[NormEntry]) -> list[EditionVer
             ],
         )
         result = await mistralai_chat_complete(request)
-        raw = result.choices[0].message.content or "[]"
+        raw = _content_text(result.choices[0].message.content) or "[]"
         raw = raw.strip().strip("`")
         if raw.startswith("json"):
             raw = raw[4:].strip()
@@ -211,7 +223,7 @@ async def build_report(
         ],
     )
     result = await mistralai_chat_complete(request)
-    return result.choices[0].message.content or ""
+    return _content_text(result.choices[0].message.content)
 
 
 @workflows.activity(name="write-report-to-nas", start_to_close_timeout=timedelta(minutes=10))
